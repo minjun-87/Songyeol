@@ -1,6 +1,19 @@
 # 소리결 · 에쉬샴의 목소리 작업실
 
-Windows 10/11 x64에서 녹음으로 목소리 프로필을 만들고 한국어 문장을 읽어주는 프로그램입니다. 기본 브라우저에서 화면을 열고 이 PC의 CPU로 합성합니다. 에쉬샴 그림을 클릭하면 6가지 표정을 고를 수 있습니다.
+3~10초 녹음으로 나만의 목소리 프로필을 만들고, 입력한 한국어 문장을 WAV 파일로 저장하세요. 소리결은 Windows 10과 11의 64비트 PC에서 실행됩니다. 처음에 모델을 설치하면 인터넷 없이도 사용할 수 있습니다.
+
+**[Windows x64용 ZIP 다운로드](https://github.com/minjun-87/Songyeol/raw/refs/heads/windows-builds/v1.0.0/Sorigyeol-Windows-x64.zip)** · [파일 보기](https://github.com/minjun-87/Songyeol/blob/windows-builds/v1.0.0/Sorigyeol-Windows-x64.zip) · [SHA-256 확인](https://github.com/minjun-87/Songyeol/blob/windows-builds/v1.0.0/SHA256SUMS.txt)
+
+**v1.0.0** · 46.2 MiB · Python 포함 · [릴리스 안내](https://github.com/minjun-87/Songyeol/releases/tag/v1.0.0)
+
+![소리결의 목소리 선택, 문장 입력, 감정 강도와 쉼 조절 화면](docs/sorigyeol-windows.png)
+
+## 주요 기능
+
+- **목소리 보관함** — 녹음 파형을 보면서 원하는 구간을 골라 듣고 목소리별로 이름을 붙여 저장합니다.
+- **한국어 낭독** — 감정 강도와 문장 사이의 쉼을 조절하고 합성 결과를 듣고 저장합니다.
+- **내 PC에서 처리** — 기본 브라우저에서 조작하고 CPU로 합성합니다. 녹음과 입력한 문장을 외부 서버로 전송하지 않습니다.
+- **에쉬샴 표정 선택** — 화면 위의 에쉬샴을 누르면 헤드폰, 윙크, 웃는 얼굴 등 6가지 표정을 고를 수 있습니다.
 
 ## 실행하기
 
