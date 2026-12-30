@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="local-key" content="__SESSION__">
+  <title>소리결 · 에쉬샴의 목소리 작업실</title>
+  <link rel="icon" href="/EshySiam_04.png">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
+</head>
+<body>
+<header>
+  <nav class="wrap">
+    <strong class="brand"><span class="mark"><i></i><i></i><i></i><i></i><i></i></span>소리결</strong>
+    <span class="local"><i></i>내 PC에서 실행 중</span>
+    <button id="help" class="plain"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.6 2.6 0 1 1 4 2.2Q12 12 12 13.5M12 16.5h.01"/></svg>사용법</button>
+    <button id="quit" class="plain"><svg viewBox="0 0 24 24"><path d="M7 5a9 9 0 1 0 10 0M12 2v9"/></svg>종료</button>
+  </nav>
+</header>
+<main class="wrap">
+  <section class="hero">
+    <div>
+      <h1>에쉬샴의 목소리 작업실</h1>
+      <p id="intro">녹음에서 목소리를 만들고 원하는 문장을 읽어 보세요.</p>
+      <button id="install" class="small" hidden>한국어 모델 설치 · 1.56 GB</button>
+    </div>
+    <div class="art">
+      <div id="waves"></div>
+      <button id="character" title="에쉬샴 표정 바꾸기" aria-label="에쉬샴 표정 바꾸기">
+        <img id="cat" src="/EshySiam_04.png" alt="헤드폰을 쓴 에쉬샴">
+        <span><svg viewBox="0 0 24 24"><path d="M4 8h10a5 5 0 0 1 5 5v2M8 4 4 8l4 4M20 16H10a5 5 0 0 1-5-5V9M16 12l4 4-4 4"/></svg></span>
+      </button>
+    </div>
+  </section>
+  <div id="message" role="alert" hidden></div>
+  <div id="work" hidden>
+    <div class="line"><span id="phase" role="status"></span><strong id="percent"></strong>
+      <button class="plain" id="cancel">취소</button></div>
+    <progress id="progress" max="100" value="0"></progress>
+  </div>
+  <div class="columns">
+    <section class="panel">
+      <h2><svg viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v4M9 22h6"/></svg>목소리</h2>
+      <div class="tabs">
+        <button id="newTab" aria-pressed="true">새로 만들기</button>
+        <button id="libraryTab" aria-pressed="false">보관함 <span id="count">0</span></button>
+      </div>
+      <div id="newPane">
+        <input type="file" id="file" accept="audio/*,.wav,.mp3,.m4a,.flac,.ogg,.webm" hidden>
+        <button id="drop">
+          <svg viewBox="0 0 42 42"><path d="M15 31H11a8 8 0 0 1-1-16 11 11 0 0 1 21-1 8.5 8.5 0 0 1 0 17h-4M21 37V17m-7 7 7-7 7 7"/></svg>
+          <b>음성 파일 선택 또는 끌어놓기</b>
+          <span>WAV, MP3, M4A 등 · 최대 60 MB</span>
+        </button>
+        <div id="clip" hidden>
+          <div class="line"><b id="filename"></b><button id="clear" class="plain">지우기</button></div>
+          <canvas id="wave" width="900" height="96" aria-label="녹음 파형과 선택 구간"></canvas>
+          <label for="start">시작 위치 <output id="from"></output></label>
+          <input id="start" type="range" min="0" step=".01">
+          <label for="duration">사용할 길이 <output id="length"></output></label>
+          <input id="duration" type="range" min="3" step=".01">
+          <button id="preview" class="small">선택 구간 듣기</button>
+        </div>
+        <label for="name">목소리 이름</label>
+        <input id="name" type="text" maxlength="32" placeholder="예) 나의 차분한 목소리" autocomplete="off">
+        <label class="consent"><input type="checkbox" id="consent"><span>제 목소리이거나 음성 합성에 사용해도 된다는 허락을 받았어요.</span></label>
+        <button id="register" class="action secondary" disabled><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>목소리 저장</button>
+      </div>
+      <div id="libraryPane" hidden>
+        <div id="voices"></div>
+        <p class="note">저장된 목소리는 이 PC에서만 사용할 수 있어요.</p>
+      </div>
+    </section>
+    <section class="panel editor">
+      <div class="line"><h2><svg viewBox="0 0 24 24"><path d="M4 5h16v4M4 9V5m8 0v15m-4 0h8"/></svg>읽을 문장</h2>
+        <button id="example" class="plain">예문 넣기</button></div>
+      <div class="writing">
+        <textarea id="text" maxlength="240" aria-label="읽을 문장" placeholder="에쉬샴이 읽어 줄 문장을 입력해 주세요."></textarea>
+        <div class="line"><span class="hint">줄바꿈으로 문장을 나눌 수 있어요.</span><span><b id="chars">0</b> / 240</span></div>
+      </div>
+      <div class="sliders">
+        <div><label for="express">감정 강도 <output id="intensity">50%</output></label>
+          <input id="express" type="range" min="25" max="85" step="5" value="50">
+          <div class="line"><span>차분하게</span><span>풍부하게</span></div>
+        </div>
+        <div><label for="gap">문장 사이 쉼 <output id="pause">0.25초</output></label>
+          <input id="gap" type="range" min="0" max="1" step=".05" value=".25">
+          <div class="line"><span>0초</span><span>1초</span></div>
+        </div>
+      </div>
+      <div class="selection" id="selected">먼저 목소리를 만들어 주세요.</div>
+      <button class="action primary" id="speak" disabled><span class="mark"><i></i><i></i><i></i><i></i><i></i></span>음성 만들기</button>
+    </section>
+  </div>
+  <section id="result" class="panel" hidden>
+    <div class="line"><h2>완성된 음성</h2><span class="note">AI 합성 · WAV · 24 kHz</span></div>
+    <p id="spoken"></p>
+    <div class="playback">
+      <audio controls id="audio"></audio>
+      <a id="download" class="action primary" download="소리결_AI.wav"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>WAV 저장</a>
+    </div>
+  </section>
+  <footer>녹음과 입력한 문장은 외부 서버로 전송되지 않아요.</footer>
+</main>
+<dialog id="faces">
+  <h2>에쉬샴 표정 고르기</h2>
+  <div id="options"></div>
+  <button class="small close">닫기</button>
+</dialog>
+<dialog id="guide">
+  <h2>소리결 사용법</h2>
+  <ol>
+    <li>처음 한 번 한국어 모델을 설치하세요. 약 1.56 GB를 내려받은 뒤에는 오프라인으로 사용할 수 있어요.</li>
+    <li>배경음이 없는 1인 녹음에서 3~10초를 고르세요. 또렷한 발음으로 말한 6~8초를 권장해요.</li>
+    <li>이름과 사용 권한을 확인하고 ‘목소리 저장’을 누르세요. 모델이 음색과 발화 특징을 추출해 이 PC에 저장해요.</li>
+    <li>보관함에서 목소리를 선택하고 문장을 입력한 뒤 ‘음성 만들기’를 누르세요. 처음에는 몇 분 걸릴 수 있어요.</li>
+    <li>결과를 듣고 ‘WAV 저장’을 눌러 주세요. 저장하지 않은 결과는 새로 합성하거나 프로그램을 종료하면 사라져요.</li>
+  </ol>
+  <p class="note">화면의 에쉬샴을 누르면 표정을 바꿀 수 있어요. 표정은 목소리에 영향을 주지 않아요.</p>
+  <button class="small close">닫기</button>
+</dialog>
+</body>
+</html>
