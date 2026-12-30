@@ -35,7 +35,7 @@ def transfer(name, part, size, update):
     offset = part.stat().st_size if part.is_file() else 0
     if offset == size:
         return
-    headers = {"Accept-Encoding": "identity", "User-Agent": "Sorigyeol/1.0"}
+    headers = {"Accept-Encoding": "identity", "User-Agent": "Sorigyeol/1.1.0"}
     if 0 < offset < size:
         headers["Range"] = f"bytes={offset}-"
     req = urllib.request.Request(URL + name, headers=headers)

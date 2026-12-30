@@ -1,5 +1,6 @@
 """Korean reference-based TTS with Chatterbox Multilingual ONNX (CPU)."""
 from functools import lru_cache
+import hashlib
 import io
 import os
 import re
@@ -36,6 +37,17 @@ def voice_path(uid):
     return VOICES / (uid + ".npz")
 
 
+MAX_BATCH = 12
+MAX_SAMPLES = 32
+FIELDS = ('cond', 'prompt', 'speaker', 'features')
+
+
+def _durations(data):
+    if 'durations' in data:
+        return data['durations'].tolist()
+    return [float(data['seconds'])]
+
+
 def profiles():
     result = []
     for f in VOICES.glob("*.npz"):
@@ -43,19 +55,16 @@ def profiles():
             if f != voice_path(f.stem):
                 continue
             with np.load(f, allow_pickle=False) as data:
-                result.append(dict(id=f.stem, name=str(data["name"]), seconds=float(data["seconds"]),
+                durations = _durations(data)
+                result.append(dict(id=f.stem, name=str(data["name"]), seconds=sum(durations),
+                                   durations=durations, anchor=int(data.get('anchor', 0)),
                                    modified=f.stat().st_mtime))
         except (ValueError, KeyError, OSError):
             continue
     return sorted(result, key=lambda v: -v["modified"])
 
 
-def analyze(raw, name, progress):
-    name = name.strip()
-    if not 1 <= len(name) <= 32 or not name.isprintable():
-        raise ValueError("목소리 이름을 1~32자로 입력해 주세요.")
-    if any(p["name"] == name for p in profiles()):
-        raise ValueError("이미 있는 이름이에요. 다른 이름을 입력해 주세요.")
+def extract(raw):
     if not 3 * RATE * 2 <= len(raw) <= 10 * RATE * 2 or len(raw) % 2:
         raise ValueError("3~10초 길이의 녹음을 선택해 주세요.")
     x = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
@@ -68,22 +77,119 @@ def analyze(raw, name, progress):
     active = np.flatnonzero(np.mean(frames ** 2, axis=1) > 0.0002)
     if len(active) < 55:
         raise ValueError("말소리가 너무 짧아요. 침묵이 적은 다른 구간을 선택해 주세요.")
-    progress(12, "목소리 분석 모델 준비 중")
-    encoder = session("speech_encoder")
-    progress(46, "음색과 발화 특징 추출 중")
-    cond, prompt, speaker, features = encoder.run(None, {"audio_values": x[None, :]})
-    if not all(np.isfinite(t).all() for t in (cond, prompt, speaker, features)):
+    values = session("speech_encoder").run(None, {"audio_values": x[None, :]})
+    if not all(np.isfinite(t).all() for t in values):
         raise ValueError("특징을 추출할 수 없어요. 다른 녹음을 사용해 주세요.")
-    progress(92, "내 PC에 목소리 저장 중")
-    uid = secrets.token_hex(16)
+    return dict(zip(FIELDS, values, strict=True))
+
+
+def fit_speaker(records):
+    """Learn one robust prototype; never average time-aligned/acoustic prompt arrays."""
+    vectors = [r["speaker"] for r in records]
+    if len(vectors) == 1:
+        return vectors[0], 0
+    x = np.stack(vectors).reshape(len(records), -1).astype(np.float64)
+    norms = np.linalg.norm(x, axis=1)
+    if not np.all(np.isfinite(norms)) or np.min(norms) < 1e-8:
+        raise ValueError('음색 특징이 불완전합니다. 다른 녹음을 골라 주세요.')
+    unit = x / norms[:, None]
+    # Iteratively reweighted least squares minimizes sum sqrt(||u_i - p||² + 0.1²).
+    p = unit.mean(axis=0)
+    for _ in range(40):
+        weights = 1 / np.sqrt(((unit - p) ** 2).sum(axis=1) + 0.01)
+        new = np.average(unit, axis=0, weights=weights)
+        if np.linalg.norm(new - p) < 1e-7:
+            p = new
+            break
+        p = new
+    if np.linalg.norm(p) < 1e-6:
+        raise ValueError('목소리 특징이 너무 달라요. 같은 사람의 녹음을 선택하세요.')
+    p /= np.linalg.norm(p)
+    score = unit @ p
+    anchor = int(np.flatnonzero(score >= score.max() - 1e-7)[0])
+    fitted = p * np.median(norms)
+    return fitted.reshape(vectors[0].shape).astype(vectors[0].dtype), anchor
+
+
+def _record(data, i):
+    prefix = f'r{i}_' if 'durations' in data else ''
+    return {key: data[prefix + key] for key in FIELDS}
+
+
+def register(clips, name, progress, target=None):
+    if not isinstance(clips, list) or not 1 <= len(clips) <= MAX_BATCH:
+        raise ValueError('한 번에 녹음 1~12개를 선택해 주세요.')
+    durations, records, hashes = [], [], []
+    uid = secrets.token_hex(16) if target is None else target
+    path = voice_path(uid)
+    if target is not None:
+        if not path.is_file():
+            raise ValueError('추가할 목소리를 찾을 수 없어요. 새로 고쳐 주세요.')
+        with np.load(path, allow_pickle=False) as data:
+            name = str(data['name'])
+            durations = _durations(data)
+            records = [_record(data, i) for i in range(len(durations))]
+            hashes = data['hashes'].tolist() if 'hashes' in data else ['']
+    else:
+        name = name.strip() if isinstance(name, str) else ''
+        if not 1 <= len(name) <= 32 or not name.isprintable():
+            raise ValueError("목소리 이름을 1~32자로 입력해 주세요.")
+        if any(p["name"] == name for p in profiles()):
+            raise ValueError("이미 있는 이름이에요. ‘기존 목소리에 추가’를 선택하세요.")
+    before = len(records)
+    for i, raw in enumerate(clips, 1):
+        progress(2 + 90 * (i - 1) / len(clips), f'녹음 {i} / {len(clips)} · 음색과 발화 특징 추출 중')
+        digest = hashlib.sha256(raw).hexdigest()
+        if digest in hashes:
+            continue
+        try:
+            item = extract(raw)
+        except ValueError as exc:
+            raise ValueError(f'{i}번 녹음 · {exc}') from exc
+        # v1.0 has no source hashes. Compare encoded features for legacy copies.
+        if any(not hashes[j] and all(np.array_equal(item[k], old[k]) for k in FIELDS)
+               for j, old in enumerate(records)):
+            continue
+        if len(records) >= MAX_SAMPLES:
+            raise ValueError('목소리당 최대 32개입니다. 녹음 수를 줄이거나 새 목소리로 저장하세요.')
+        records.append(item)
+        durations.append(len(raw) / RATE / 2)
+        hashes.append(digest)
+    added = len(records) - before
+    if not added:
+        raise ValueError('모두 등록된 구간이에요. 다른 파일이나 구간을 선택해 주세요.')
+    progress(93, '녹음별 음색을 비교하고 공통 특징을 계산하는 중')
+    speaker, anchor = fit_speaker(records)
+    # Base keys remain readable by 1.0. Keep all reference tensors for lossless re-fitting.
+    payload = dict(records[anchor], speaker=speaker, name=name, seconds=sum(durations),
+                   durations=durations, hashes=hashes, anchor=anchor, version=2)
+    for i, r in enumerate(records):
+        payload.update({f'r{i}_{k}': v for k, v in r.items()})
     VOICES.mkdir(mode=0o700, exist_ok=True, parents=True)
-    target = voice_path(uid)
-    temp = target.with_suffix(".part")
-    with temp.open("wb") as f:
-        np.savez(f, name=name, seconds=len(x) / RATE, cond=cond, prompt=prompt,
-                 speaker=speaker, features=features)
-    os.replace(temp, target)
-    return uid
+    temp = path.with_suffix('.' + secrets.token_hex(8) + '.part')
+    try:
+        with temp.open('xb') as f:
+            np.savez(f, **payload)
+            f.flush()
+            os.fsync(f.fileno())
+        progress(99, '목소리 저장 중')
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+    return dict(voice=uid, added=added, skipped=len(clips)-added, count=len(records))
+
+
+def analyze(raw, name, progress):
+    return register([raw], name, progress)['voice']
+
+
+def reference(path, example):
+    with np.load(path, allow_pickle=False) as data:
+        if example is None:
+            return tuple(data[k] for k in FIELDS)
+        if type(example) is not int or not 0 <= example < len(_durations(data)):
+            raise ValueError('녹음 번호를 다시 선택하세요.')
+        return tuple(_record(data, example).values())
 
 
 def split_text(text):
@@ -162,15 +268,14 @@ def wav_bytes(samples):
     return output.getvalue()
 
 
-def synthesize(uid, text, express, gap, progress):
+def synthesize(uid, text, express, gap, progress, example=None):
     if not 0.25 <= express <= 0.85 or not 0 <= gap <= 1:
         raise ValueError("설정 범위를 확인해 주세요.")
     parts = split_text(text)
     path = voice_path(uid)
     if not path.exists():
         raise ValueError("저장한 목소리를 찾을 수 없어요.")
-    with np.load(path, allow_pickle=False) as data:
-        cond, prompt, speaker, features = (data[k] for k in ("cond", "prompt", "speaker", "features"))
+    cond, prompt, speaker, features = reference(path, example)
     progress(2, "한국어 모델 준비 중")
     embed = session("embed_tokens")
     model = session("language_model_q4")

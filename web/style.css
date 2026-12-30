@@ -127,3 +127,22 @@ li{margin:10px 0}
 .columns>.panel:first-child,#newPane{display:flex;flex-direction:column}
 #newPane{flex:1}
 #register{margin-top:auto}
+.ver{font-size:11px;color:var(--teal);background:var(--mint);padding:3px 7px;border-radius:8px;letter-spacing:0}
+select{font:inherit;color:var(--ink);background:white;border:1px solid var(--edge);border-radius:10px;padding:10px;width:100%;font-size:14px}
+#newPane,#batch,#clip,#compare{min-width:0}
+.first{margin-top:0}
+#tip,#compare .note{margin:6px 0 13px;word-break:keep-all}
+#queue{max-height:139px;overflow:auto;margin:6px 0}
+#queue button{width:100%;justify-content:space-between;border:1px solid transparent;border-radius:8px;font-size:14px;padding:7px 9px;margin:2px 0}
+#queue span{text-overflow:ellipsis;overflow:hidden;white-space:nowrap}
+#queue small{color:var(--deep);white-space:nowrap}
+#queue button[aria-pressed=true]{background:var(--mint);border-color:#82c6af;color:var(--deep)}
+#queue button:hover{border-color:#82c6af}
+#batch .note{margin-bottom:9px}
+#batch.over,#clip.over{outline:2px dashed var(--teal)}
+#append{margin-top:5px;font-size:14px;min-height:40px}
+#compare label{margin-top:0}
+#message{overflow-wrap:anywhere}
+#clip label{margin-top:9px}
+#add{color:var(--teal)}
+@media(max-width:380px){.ver{display:none}}

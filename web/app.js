@@ -3,6 +3,8 @@ const $ = id => document.getElementById(id);
 const rate = 24000;
 const localKey = document.querySelector('meta[name="local-key"]').content;
 let ready = false, busy = false, voices = [], voice = '', samples, source, context, resultURL;
+let queue = [], index = -1;
+const batchLimit = 12, profileLimit = 32;
 let lastScript = '', lastVoice = '';
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const faces = ['동그란 눈', '윙크', '반짝이는 눈', '헤드폰', '놀란 표정', '활짝 웃는 표정'];
@@ -56,6 +58,7 @@ function notify(text = '', error = false) {
 }
 
 function tab(library) {
+  stopPreview();
   $('libraryPane').hidden = !library;
   $('newPane').hidden = library;
   $('newTab').setAttribute('aria-pressed', !library);
@@ -74,7 +77,19 @@ function sync() {
   $('count').textContent = voices.length;
   const active = voices.find(v => v.id === voice);
   $('selected').textContent = active ? '선택한 목소리  ·  ' + active.name : '먼저 목소리를 만들어 주세요.';
-  $('register').disabled = busy || !samples || !$('name').value.trim() || !$('consent').checked;
+  const dest = voices.find(v => v.id === $('target').value);
+  $('nameLabel').hidden = $('name').hidden = !!dest;
+  $('tip').textContent = dest ? dest.durations.length + ' / 32개 저장됨 · 같은 사람의 다른 녹음을 골라 주세요.' :
+    '같은 사람의 녹음을 여러 개 선택할 수 있어요.';
+  $('saveTitle').textContent = dest ? '기존 목소리에 추가' : '목소리 저장';
+  $('append').hidden = !active;
+  $('append').disabled = busy || (active && active.durations.length >= profileLimit);
+  $('register').disabled = busy || !queue.length || (!dest && !$('name').value.trim()) || !$('consent').checked;
+  $('add').disabled = busy || queue.length >= batchLimit;
+  $('queue').querySelectorAll('button').forEach(b => b.disabled = busy);
+  $('target').disabled = $('reference').disabled = busy;
+  $('summary').textContent = '녹음 ' + queue.length + '개 · ' +
+    queue.reduce((sum, c) => sum + c.duration, 0).toFixed(1) + '초';
   $('speak').disabled = busy || !active || !$('text').value.trim();
   for (const id of ['install','drop','clear','file','start','duration','preview','name','consent']) {
     $(id).disabled = busy;
@@ -91,7 +106,27 @@ $('example').onclick = () => {
   sync();
 };
 
+$('target').onchange = () => { $('consent').checked = false; sync(); };
+$('append').onclick = () => {
+  $('target').value = voice;
+  $('target').onchange();
+  tab(false);
+  $('target').scrollIntoView({block:'nearest'});
+};
 function showVoices() {
+  const prev = $('target').value;
+  $('target').replaceChildren(new Option('새 목소리 만들기', ''));
+  for (const v of voices) $('target').add(new Option(v.name + '에 추가', v.id));
+  if (voices.some(v => v.id === prev)) $('target').value = prev;
+  const active = voices.find(v => v.id === voice);
+  const multi = active && active.durations.length > 1;
+  $('compare').hidden = !multi;
+  $('reference').replaceChildren(new Option('통합 음색', ''));
+  if (multi) {
+    $('reference').options[0].text = '통합 음색 · 녹음 ' + active.durations.length + '개';
+    active.durations.forEach((d, i) => $('reference').add(new Option(
+      '녹음 ' + (i+1) + ' · ' + d.toFixed(1) + '초' + (i === active.anchor ? ' (대표 구간)' : ''), i)));
+  }
   $('voices').replaceChildren();
   if (!voices.length) $('voices').textContent = '아직 저장된 목소리가 없어요.';
   for (const v of voices) {
@@ -103,7 +138,7 @@ function showVoices() {
     const name = document.createElement('b');
     name.textContent = v.name;
     const desc = document.createElement('small');
-    desc.textContent = v.seconds.toFixed(1) + '초  ·  ' + new Date(v.modified*1000).toLocaleDateString('ko-KR');
+    desc.textContent = '녹음 ' + v.durations.length + '개 · ' + v.seconds.toFixed(1) + '초  ·  ' + new Date(v.modified*1000).toLocaleDateString('ko-KR');
     b.append(name, desc);
     b.onclick = () => { voice = v.id; showVoices(); sync(); };
     const del = document.createElement('button');
@@ -146,11 +181,15 @@ async function follow(id) {
     clearClip();
     $('name').value = '';
     tab(true);
-    notify('목소리를 보관함에 저장했어요. 이제 문장을 입력해 보세요.');
+    $('target').value = '';
+    notify('녹음 ' + state.added + '개 저장 · 총 ' + state.count + '개' +
+      (state.skipped ? ' · 중복 ' + state.skipped + '개 제외' : '') + ' · 이제 문장을 입력해 보세요.');
   }
   if (state.action === 'install') notify('모델 설치를 마쳤어요. 이제 오프라인으로 사용할 수 있어요.');
   if (state.action === 'speak') await audioResult();
+  const prevRef = $('reference').value;
   await refresh();
+  if (state.action === 'speak') $('reference').value = prevRef;
   if (!voices.length) tab(false);
 }
 async function audioResult() {
@@ -178,7 +217,8 @@ async function run(request, resume) {
       if (!ready && !['install','delete'].includes(request.action)) await follow((await api('run', {action:'install'})).id);
       if (request.action === 'speak') {
         lastScript = request.text;
-        lastVoice = voices.find(v => v.id === voice)?.name;
+        lastVoice = voices.find(v => v.id === voice)?.name +
+          ($('compare').hidden ? '' : ' · ' + $('reference').selectedOptions[0].text);
       }
       await follow((await api('run', request)).id);
     }
@@ -196,7 +236,7 @@ $('quit').onclick = async () => {
   try { await api('quit', {}); } catch (e) { return notify(e.message, true); }
   document.body.textContent = '소리결을 종료했어요. 이 창을 닫으셔도 됩니다.';
 };
-$('speak').onclick = () => run({action:'speak', voice, text:$('text').value.trim(),
+$('speak').onclick = () => run({action:'speak', voice, example:$('reference').value === '' ? null : Number($('reference').value), text:$('text').value.trim(),
                                  express:Number($('express').value)/100, gap:Number($('gap').value)});
 
 function selection() {
@@ -209,6 +249,10 @@ function stopPreview() {
 }
 function clearClip() {
   stopPreview();
+  queue = [];
+  index = -1;
+  $('queue').replaceChildren();
+  $('batch').hidden = true;
   samples = null;
   $('consent').checked = false;
   $('file').value = '';
@@ -216,7 +260,7 @@ function clearClip() {
   $('clip').hidden = true;
   sync();
 }
-$('clear').onclick = clearClip;
+
 $('preview').onclick = async () => {
   if (source) return stopPreview();
   $('audio').pause();
@@ -239,6 +283,11 @@ function clipChanged() {
   const duration = Number($('duration').value);
   $('start').max = Math.floor((total - duration + 1e-8)*100)/100;
   const start = Number($('start').value);
+  const item = queue[index];
+  item.start = start;
+  item.duration = duration;
+  item.pcm = encode(selection());
+  $('queue').children[index].lastChild.textContent = duration.toFixed(2) + '초';
   $('from').textContent = start.toFixed(2) + '초';
   $('length').textContent = duration.toFixed(2) + '초';
   const canvas = $('wave'), ctx = canvas.getContext('2d');
@@ -248,7 +297,7 @@ function clipChanged() {
   ctx.fillRect(width*start/total, 0, width*duration/total, mid*2);
   for (let i=0; i<width; i+=6) {
     let peak = 0;
-    for (let j=Math.floor(i*samples.length/width); j<(i+6)*samples.length/width; j++) {
+    for (let j=Math.floor(i*samples.length/width); j<Math.min(samples.length, (i+6)*samples.length/width); j++) {
       peak = Math.max(peak, Math.abs(samples[j]));
     }
     const height = Math.min(mid, 2 + 62 * peak);
@@ -259,48 +308,148 @@ function clipChanged() {
   sync();
 }
 $('start').oninput = $('duration').oninput = clipChanged;
-async function loadFile(file) {
-  if (!file || busy) return;
-  clearClip();
-  busy = true;
-  sync();
-  notify('녹음을 읽고 있어요.');
-  try {
-    if (file.size > 60000000) throw Error('60 MB 이하의 파일을 선택해 주세요.');
-    const decoder = new OfflineAudioContext(1,1,rate);
-    const audio = await decoder.decodeAudioData(await file.arrayBuffer()).catch(() => null);
-    if (!audio) throw Error('파일을 읽을 수 없어요. WAV 또는 MP3 파일로 바꿔 보세요.');
-    if (audio.duration < 3) throw Error('3초 이상의 녹음을 선택해 주세요.');
-    samples = new Float32Array(audio.length);
-    for (let c=0; c<audio.numberOfChannels; c++) {
-      const data = audio.getChannelData(c);
-      for (let i=0; i<data.length; i++) samples[i] += data[i] / audio.numberOfChannels;
-    }
-    $('filename').textContent = file.name;
-    $('duration').max = Math.min(10, Math.floor(audio.duration*100)/100);
-    $('duration').value = Math.min(7, Number($('duration').max));
-    $('start').value = 0;
-    $('clip').hidden = false;
-    $('drop').hidden = true;
-    clipChanged();
-    notify();
-  } catch (e) { notify(e.message, true); }
-  finally { busy = false; sync(); }
-}
-$('drop').onclick = () => $('file').click();
-$('file').onchange = () => loadFile($('file').files[0]);
-for (const event of ['dragover','drop']) document.addEventListener(event, e => e.preventDefault());
-$('drop').ondragover = () => $('drop').classList.add('over');
-$('drop').ondragleave = () => $('drop').classList.remove('over');
-$('drop').ondrop = e => { $('drop').classList.remove('over'); loadFile(e.dataTransfer.files[0]); };
-$('register').onclick = () => {
-  const pcm = Int16Array.from(selection(), s => Math.round(Math.min(1, Math.max(-1,s)) * 32767));
+function encode(x) {
+  const pcm = Int16Array.from(x, s => Math.round(Math.min(1, Math.max(-1,s)) * 32767));
   const bytes = new Uint8Array(pcm.buffer);
   let raw = '';
   for (let offset=0; offset<bytes.length; offset+=8192) {
     raw += String.fromCharCode(...bytes.subarray(offset,offset+8192));
   }
-  run({action:'register', name:$('name').value.trim(), consent:$('consent').checked, pcm:btoa(raw)});
+  return btoa(raw);
+}
+
+async function decode(file) {
+  if (file.size > 60000000) throw Error('파일당 60 MB까지 가능해요.');
+  const decoder = new OfflineAudioContext(1,1,rate);
+  const audio = await decoder.decodeAudioData(await file.arrayBuffer()).catch(() => null);
+  if (!audio) throw Error('읽을 수 없어요. WAV 또는 MP3로 바꿔 보세요.');
+  if (audio.length < 3 * rate) throw Error('녹음이 3초보다 짧아요.');
+  const x = new Float32Array(audio.length);
+  for (let c=0; c<audio.numberOfChannels; c++) {
+    const data = audio.getChannelData(c);
+    for (let i=0; i<data.length; i++) x[i] += data[i] / audio.numberOfChannels;
+  }
+  return x;
+}
+
+// Prefer a continuous stretch with fewer quiet or clipped frames. This is not diarization.
+function autoRange(x) {
+  const duration = Math.min(7, Math.floor(x.length*100/rate)/100);
+  const step = rate/10, span = Math.floor(duration*10);
+  const frames = new Float32Array(Math.floor(x.length/step));
+  let max = 0;
+  for (let i=0; i<frames.length; i++) {
+    let energy = 0, clipped = 0;
+    for (let j=i*step; j<(i+1)*step; j++) {
+      energy += x[j]*x[j];
+      if (Math.abs(x[j]) > .995) clipped++;
+    }
+    frames[i] = Math.sqrt(energy/step) * (clipped > step/20 ? .1 : 1);
+    max = Math.max(max, frames[i]);
+  }
+  let score = 0, best = -1, start = 0;
+  const threshold = Math.max(.004, max*.1);
+  for (let i=0; i<frames.length; i++) {
+    frames[i] = Math.min(1, frames[i] / threshold);
+    score += frames[i];
+    if (i >= span) score -= frames[i-span];
+    if (i >= span-1 && score > best + .0001) {
+      best = score;
+      start = (i-span+1)/10;
+    }
+  }
+  return {start, duration};
+}
+
+function showQueue() {
+  $('queue').replaceChildren();
+  queue.forEach((item, i) => {
+    const b = document.createElement('button');
+    b.setAttribute('aria-pressed', i === index);
+    const title = document.createElement('span');
+    title.textContent = (i+1) + '. ' + item.file.name;
+    const length = document.createElement('small');
+    length.textContent = item.duration.toFixed(2) + '초';
+    b.append(title,length);
+    b.onclick = () => selectItem(i);
+    $('queue').append(b);
+  });
+  $('batch').hidden = !queue.length;
+  $('drop').hidden = !!queue.length;
+}
+function display(i, x) {
+  index = i;
+  samples = x;
+  const item = queue[i];
+  showQueue();
+  $('filename').textContent = item.file.name;
+  $('duration').max = Math.min(10, Math.floor(x.length*100/rate)/100);
+  $('duration').value = item.duration;
+  $('start').max = Math.floor((x.length/rate - item.duration + 1e-8)*100)/100;
+  $('start').value = item.start;
+  $('clip').hidden = false;
+  clipChanged();
+}
+async function selectItem(i) {
+  if (busy || i === index) return;
+  busy = true;
+  stopPreview();
+  sync();
+  try { display(i, await decode(queue[i].file)); }
+  catch (e) { notify(e.message, true); }
+  finally { busy = false; sync(); }
+}
+$('clear').onclick = () => {
+  stopPreview();
+  queue.splice(index, 1);
+  $('consent').checked = false;
+  if (!queue.length) return clearClip();
+  const next = Math.min(index, queue.length-1);
+  index = -1;
+  samples = null;
+  $('clip').hidden = true;
+  showQueue();
+  selectItem(next);
+};
+async function loadFiles(list) {
+  const files = Array.from(list);
+  if (!files.length || busy) return;
+  $('file').value = '';
+  if (queue.length + files.length > batchLimit) return notify('한 번에 최대 12개예요. 나머지는 저장한 뒤 추가해 주세요.', true);
+  busy = true;
+  stopPreview();
+  $('consent').checked = false;
+  sync();
+  const failures = [], firstNew = queue.length;
+  let firstAudio;
+  try {
+    for (const [n,file] of files.entries()) {
+      notify('녹음 확인 중 · ' + (n+1) + ' / ' + files.length);
+      try {
+        const x = await decode(file);
+        const {start, duration} = autoRange(x);
+        const from = Math.round(rate*start);
+        const pcm = encode(x.subarray(from,from+Math.round(rate*duration)));
+        if (queue.some(item => item.pcm === pcm)) throw Error('같은 구간이 이미 목록에 있어요.');
+        queue.push({file,start,duration,pcm});
+        firstAudio ??= x;
+      } catch(e) { failures.push(file.name + ' · ' + e.message); }
+    }
+    if (firstAudio) display(firstNew, firstAudio);
+    notify(failures.join(' / '), !!failures.length);
+  } finally { busy = false; sync(); }
+}
+$('drop').onclick = $('add').onclick = () => $('file').click();
+$('file').onchange = () => loadFiles($('file').files);
+for (const event of ['dragover','drop']) document.addEventListener(event, e => e.preventDefault());
+for (const el of [$('drop'), $('batch'), $('clip')]) {
+  el.ondragover = () => el.classList.add('over');
+  el.ondragleave = () => el.classList.remove('over');
+  el.ondrop = e => { el.classList.remove('over'); loadFiles(e.dataTransfer.files); };
+}
+$('register').onclick = () => {
+  run({action:'register', name:$('name').value.trim(), target:$('target').value || null,
+    consent:$('consent').checked, clips:queue.map(item => item.pcm)});
 };
 
 refresh().then(job => {

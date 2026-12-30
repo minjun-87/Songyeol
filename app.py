@@ -60,10 +60,14 @@ class Job:
             elif action == "register":
                 if data.get("consent") is not True:
                     raise ValueError("음성 합성에 대한 사용 권한을 확인해 주세요.")
-                raw = base64.b64decode(data["pcm"], validate=True)
-                detail["voice"] = speech.analyze(raw, data["name"], self.update)
+                clips = data.get('clips', [data.get('pcm')])
+                if (not isinstance(clips, list) or not 1 <= len(clips) <= speech.MAX_BATCH or
+                        any(not isinstance(x, str) or len(x) > 640000 for x in clips)):
+                    raise ValueError('각각 3~10초인 녹음을 최대 12개까지 선택하세요.')
+                raw = [base64.b64decode(x, validate=True) for x in clips]
+                detail = speech.register(raw, data.get("name"), self.update, data.get("target"))
             elif action == "speak":
-                request = (data["voice"], data["text"], float(data["express"]), float(data["gap"]))
+                request = (data["voice"], data["text"], float(data["express"]), float(data["gap"]), data.get("example"))
                 self.audio = self.engine.run(request, self.update, self.stop)
             with self.lock:
                 self.status.update(state="done", percent=100, message="완료", **detail)
@@ -71,7 +75,8 @@ class Job:
             with self.lock:
                 self.status.update(state="cancelled", message="작업을 취소했어요.")
         except Exception as exc:
-            traceback.print_exc()
+            if not isinstance(exc, ValueError):
+                traceback.print_exc()
             if isinstance(exc, ValueError):
                 message = str(exc)
             elif isinstance(exc, (OSError, MemoryError)):
@@ -147,7 +152,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply({}, 404)
         try:
             length = int(self.headers.get("Content-Length", 0))
-            if not 0 < length < 700000:
+            if not 0 < length < 7800000:
                 raise ValueError("입력 크기를 확인해 주세요.")
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict):

@@ -16,7 +16,7 @@ def _listen(pipe):
         except EOFError:
             break
         try:
-            wav = speech.synthesize(*request, progress)
+            wav = speech.synthesize(*request[:4], progress, *request[4:])
             pipe.send(("audio", wav))
             del wav
         except ValueError as exc:

@@ -46,16 +46,16 @@ def build(cache, output):
         output.parent.mkdir(parents=True, exist_ok=True)
         with ZipFile(output, "w", ZIP_DEFLATED, compresslevel=6) as out:
             for name in APP:
-                out.write(ROOT / name, "Sorigyeol/" + name)
+                out.write(ROOT / name, "Sorigyeol-1.1.0/" + name)
             for f in sorted(runtime.rglob("*")):
                 if f.is_file():
-                    out.write(f, "Sorigyeol/runtime/" + f.relative_to(runtime).as_posix())
+                    out.write(f, "Sorigyeol-1.1.0/runtime/" + f.relative_to(runtime).as_posix())
     print(output, output.stat().st_size)
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser()
     p.add_argument("--cache", type=Path, default=ROOT / "build")
-    p.add_argument("--output", type=Path, default=ROOT / "dist/Sorigyeol-Windows-x64.zip")
+    p.add_argument("--output", type=Path, default=ROOT / "dist/Sorigyeol-1.1.0-Windows-x64.zip")
     opts = p.parse_args()
     build(opts.cache, opts.output)
